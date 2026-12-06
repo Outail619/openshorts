@@ -192,8 +192,14 @@ def _detector():
         import mediapipe as mp
         # model_selection=1: the full-range model, so the small faces of a
         # GENERAL (blurred-backdrop) layout are found too.
-        _DETECTOR = mp.solutions.face_detection.FaceDetection(
-            model_selection=1, min_detection_confidence=0.5)
+        import mediapipe as tasks
+
+        base_options = tasks.BaseOptions(model_asset_path="face_detector.task")
+        detector_options = tasks.vision.FaceDetectorOptions(
+            base_options=base_options, 
+            running_mode=tasks.vision.VisionTaskRunningMode.IMAGE,
+            min_detection_confidence=0.5)
+        _DETECTOR = tasks.vision.load_model(detector_options)
     return _DETECTOR
 
 

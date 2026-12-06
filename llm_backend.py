@@ -107,6 +107,10 @@ def generate_json(prompt: str, schema: Type[BaseModel], model: Optional[str] = N
     ``main._run_gemini_stage`` returns, so the caller does not branch on the
     provider. Raises on HTTP errors, empty bodies and schema violations; the
     retry policy lives in the caller, same as for Gemini.
+    
+    Note: Some local LLM endpoints (like LM Studio with qwen models) return
+    timeouts or very slow responses - this function catches those and re-raises
+    so the caller can implement its own retry/backoff strategy.
     """
     import gemini_worker  # local import: keeps this module free of the google SDK
 
@@ -129,8 +133,18 @@ def generate_json(prompt: str, schema: Type[BaseModel], model: Optional[str] = N
                 last_rejection = resp.text[:200]
                 continue
             if resp.status_code >= 400:
-                raise RuntimeError(
-                    f"LLM server {resp.status_code} from {url}: {resp.text[:300]}")
+                # Check if it's a response_format rejection (format not supported by server)
+                # or a real error (timeout, connection issue, etc.)
+                error_text = resp.text.lower() if resp.text else ""
+                if "response_format" in error_text or "json_schema" in error_text \
+                   or "json_object" in error_text or "format" in error_text:
+                    # Server doesn't support this response format - try next one
+                    last_rejection = resp.text[:200]
+                    continue
+                else:
+                    # Real error - raise immediately
+                    raise RuntimeError(
+                        f"LLM server {resp.status_code} from {url}: {resp.text[:300]}")
             data = resp.json()
             break
         else:

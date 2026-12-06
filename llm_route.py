@@ -59,6 +59,15 @@ from typing import Callable, Iterable, List, Optional, Tuple, Type
 
 import httpx
 
+# Local LLM backend for direct routing (bypasses xAI/Gemini)
+import llm_backend  # Available when called from main.py which already imports it
+
+try:
+    local_generate_json = llm_backend.generate_json
+except AttributeError:
+    # Will be used lazily if available
+    local_generate_json = None
+
 STAGES = ("clips", "titles", "text")
 
 DEFAULT_BASE_URL = "https://api.x.ai/v1"
@@ -124,6 +133,9 @@ def timeout() -> float:
 
 def configured_route(stage: str) -> str:
     raw = _env(f"LLM_ROUTE_{stage.upper()}").lower()
+    # Allow local LLM to bypass routing entirely
+    if raw in ("local", ""):
+        return "local"
     return "xai" if raw in ("xai", "grok") else "gemini"
 
 
@@ -632,15 +644,78 @@ def xai_generate(prompt: str, schema: Optional[Type] = None, *, stage: str = "te
     return parsed, _cost(model, data.get("usage") or {}, latency)
 
 
+def local_generate(prompt: str, schema: Optional[Type] = None, *, stage: str = "clips") -> Tuple[dict, dict]:
+    """One chat completion using the local LLM backend (llm_backend.generate_json).
+    
+    Used when configured to use a local OpenAI-compatible server instead of xAI or Gemini.
+    Returns (parsed_dict, cost_analysis) matching the shape _run_gemini_stage returns."""
+    model = llm_backend.model_name()
+    
+    # Build prompt with stage context for local model
+    system_prompt = "You answer with a single JSON object and nothing else."
+    if schema is not None:
+        fmt = {"type": "json_schema",
+               "json_schema": {"name": getattr(schema, "__name__", "response").lower(),
+                               "schema": schema.model_json_schema()}}
+    else:
+        fmt = {"type": "json_object"}
+    
+    messages = [
+        {"role": "system", "content": system_prompt},
+        {"role": "user", "content": prompt},
+    ]
+    
+    body = {
+        "model": model,
+        "messages": messages,
+        "temperature": 0.2,
+        "stream": False,
+        "response_format": fmt,
+    }
+    
+    try:
+        parsed, cost = local_generate_json(prompt, schema)
+        # Wrap cost with provider info for consistency
+        if isinstance(cost, dict):
+            cost.setdefault("provider", "openai")
+            cost.setdefault("local", True)
+            cost["model"] = model
+        else:
+            cost = {"input_tokens": 0, "cached_tokens": 0, "output_tokens": 0,
+                    "thinking_tokens": 0, "input_cost": 0.0, "output_cost": 0.0,
+                    "total_cost": 0.0, "model": model, "provider": "openai",
+                    "price_estimated": True, "local": True}
+        return parsed, cost
+    except Exception as e:
+        # Local LLM failed - caller will retry with Gemini
+        raise
+
+
 def run(stage: str, prompt: str, schema: Optional[Type], gemini_call: Callable[[], Tuple[dict, Optional[dict]]],
         *, refresh: bool = True) -> Tuple[dict, Optional[dict]]:
-    """Answer one text call: xAI when routed and allowed, else (or when xAI
-    fails) ``gemini_call()``, the caller's unchanged Gemini code. Returns
-    ``(parsed, cost)``; the cost carries ``provider`` and, when Gemini
+    """Answer one text call: local when routed to "local", xAI when routed and allowed,
+    else (or when xAI fails) ``gemini_call()``, the caller's unchanged Gemini code.
+    Returns ``(parsed, cost)``; the cost carries ``provider`` and, when Gemini
     answered a routed call, ``fallback_reason`` or ``gated_reason``.
     Exceptions from ``gemini_call`` propagate as they always did."""
-    if not wants(stage):
-        return gemini_call()
+    
+    configured = configured_route(stage)
+    
+    if configured == "local" or not wants(stage):
+        # Use local LLM directly (no xAI/Gemini routing)
+        try:
+            parsed, cost = local_generate(prompt, schema, stage=stage)
+            return parsed, cost
+        except Exception as e:
+            # Local LLM failed - fall back to Gemini with error context
+            print(f"   ↩️ local {stage} call failed ({type(e).__name__}: {e}); "
+                  "answering it with Gemini.")
+            parsed, cost = gemini_call()
+            cost = dict(cost) if isinstance(cost, dict) else {}
+            cost.setdefault("provider", "gemini")
+            cost["fallback_reason"] = f"local_failed: {type(e).__name__}"
+            return parsed, cost
+    
     ok, why = allowed(stage, refresh=refresh)
     fallback = None
     if ok:

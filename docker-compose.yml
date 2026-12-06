@@ -1,6 +1,9 @@
 services:
   backend:
-    build: .
+    build:
+      context: .
+      args:
+        GPU: "1"
     container_name: openshorts-backend
     ports:
       - "8000:8000"
@@ -8,6 +11,15 @@ services:
       - .:/app
       - /app/__pycache__
       - ./output:/app/output
+    environment:
+      - LLM_BASE_URL=http://host.docker.internal:1234/v1
+      - LLM_MODEL=qwen/qwen3.5-9b
+      - LLM_PROVIDER=openai
+      - BILLING_ENABLED=false
+      - GEMINI_API_KEY=
+      - LLM_ROUTE_CLIPS=local
+      - LLM_TIMEOUT=600
+      - GEMINI_FALLBACK_FOR_TEXT=false
     restart: unless-stopped
 
   frontend:
@@ -28,6 +40,8 @@ services:
     build:
       context: .
       dockerfile: render-service/Dockerfile
+      args:
+        GPU: "1"
     container_name: openshorts-renderer
     ports:
       - "3100:3100"

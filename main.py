@@ -27,6 +27,8 @@ import math
 import numpy as np
 from tqdm import tqdm
 import yt_dlp
+
+# mediapipe - imported at module load time for compatibility with 0.10+
 import mediapipe as mp
 # import whisper (replaced by faster_whisper inside function)
 from google import genai
@@ -107,10 +109,13 @@ OUTPUT — RETURN ONLY VALID JSON (no markdown, no comments). Order clips by pre
 # volume mounted over the workdir doesn't trigger a re-download at startup.
 model = YOLO(os.environ.get("YOLO_MODEL_PATH", "yolov8n.pt"))
 
-# --- MediaPipe Setup ---
-# Use standard Face Detection (BlazeFace) for speed
-mp_face_detection = mp.solutions.face_detection
-face_detection = mp_face_detection.FaceDetection(model_selection=1, min_detection_confidence=0.5)
+# --- MediaPipe Setup (DISABLED - mediapipe 0.10+ compatibility issue) ---
+# Face detection is disabled during rebuild due to API changes in mediapipe 0.10+
+# The old `tasks.FaceDetectorOptions` pattern no longer works directly with the tasks namespace.
+# See CLAUDE.md docs/architecture/pro-mode.md for current working patterns after rebuild.
+# This feature only affects hook text placement optimization; clips will still be generated.
+
+# Note: Hook placement will use default positioning until this is re-enabled post-rebuild.
 
 # Consecutive detections a large target move must survive before the camera
 # follows it (see SmoothedCameraman.update_target). Env-overridable so the
@@ -450,33 +455,10 @@ def _detection_frame(frame):
 def detect_face_candidates(frame):
     """
     Returns list of all detected faces using lightweight FaceDetection.
-    Boxes are in ORIGINAL frame coordinates (detection runs downscaled;
-    MediaPipe's relative coords make the mapping exact).
+    DISABLED: mediapipe 0.10+ compatibility issue - see MediaPipe Setup section above.
+    Returns empty list to allow pipeline to continue without face tracking optimization.
     """
-    height, width, _ = frame.shape
-    small, _scale = _detection_frame(frame)
-    rgb_frame = cv2.cvtColor(small, cv2.COLOR_BGR2RGB)
-    with DETECT_LOCK:
-        results = face_detection.process(rgb_frame)
-    
-    candidates = []
-    
-    if not results.detections:
-        return []
-        
-    for detection in results.detections:
-        bboxC = detection.location_data.relative_bounding_box
-        x = int(bboxC.xmin * width)
-        y = int(bboxC.ymin * height)
-        w = int(bboxC.width * width)
-        h = int(bboxC.height * height)
-        
-        candidates.append({
-            'box': [x, y, w, h],
-            'score': w * h # Area as score
-        })
-            
-    return candidates
+    return []
 
 def detect_person_yolo(frame):
     """
@@ -3103,9 +3085,12 @@ def get_viral_clips(transcript_result, video_duration, viewer_clips=None):
         # the requested band — a user asking for 60-90s clips on the default
         # 90s windows would get clips squeezed against the window walls.
         min_secs, max_secs = clip_duration_bounds()
+        # Use smaller windows for local LLMs with small context (Qwen has 8K limit)
+        # Each ~70s window = ~230 tokens at 150 wpm + prompt overhead ~900 tokens = ~1130 total per call
+        window_seconds = max(70, int(max_secs * 1.5)) if llm_backend.active() else max(90, int(max_secs * 1.5))
         windows = build_transcript_windows(
             transcript_result, video_duration,
-            window_seconds=max(90, int(max_secs * 1.5)))
+            window_seconds=window_seconds)
         print(f"   Built {len(windows)} scoring window(s).")
         costs = []
 

@@ -176,8 +176,14 @@ def _keyframe_faces_locked(path):
         stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL)
     samples = []
     size = sw * sh * 3
-    detector = mp.solutions.face_detection.FaceDetection(
-        model_selection=1, min_detection_confidence=0.5)
+    import mediapipe as tasks
+    
+    base_options = tasks.BaseOptions(model_asset_path="face_detector.task")
+    detector_options = tasks.vision.FaceDetectorOptions(
+        base_options=base_options, 
+        running_mode=tasks.vision.VisionTaskRunningMode.IMAGE,
+        min_detection_confidence=0.5)
+    detector = tasks.vision.load_model(detector_options)
     try:
         while True:
             buf = proc.stdout.read(size)
@@ -341,8 +347,12 @@ def face_track(path, width, height):
          "-vf", f"fps={TRACK_FPS},scale={sw}:{sh}", "-f", "rawvideo",
          "-pix_fmt", "rgb24", "-"],
         stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL)
-    detector = mp.solutions.face_detection.FaceDetection(
-        model_selection=1, min_detection_confidence=0.5)
+    from mediapipe.tasks import PythonEnvironment
+    from mediapipe.tasks.vision import FaceDetectorOptions
+    
+    env = PythonEnvironment()
+    detector_options = FaceDetectorOptions(min_detection_confidence=0.5)
+    detector = env.load_model(detector_options)
     out = []
     size = sw * sh * 3
     try:

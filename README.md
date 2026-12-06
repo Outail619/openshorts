@@ -284,34 +284,50 @@ The backend log on the first job reports the chosen encoder and transcription de
 
 ---
 
-### 6. Run without a Google key (local LLM, optional)
+### 6. Run without a Google key (local LLM)
 
 The only cloud call in the clip pipeline is the moment picker: it sends the
-transcript (never the video) to Gemini. Point it at any OpenAI-compatible
-server instead and the whole pipeline stays on your box:
+transcript (never the video) to Gemini for layout analysis. Point it at any
+OpenAI-compatible server instead and the whole pipeline stays on your box:
 
 ```bash
-# .env
-LLM_BASE_URL=http://host.docker.internal:11434/v1   # Ollama on the host
-LLM_MODEL=qwen2.5:14b                                # any chat model that follows instructions
-# LLM_API_KEY=...                                    # only if your server checks one (vLLM --api-key, OpenRouter)
+# .env (Windows Docker)
+LLM_BASE_URL=http://host.docker.internal:1234/v1   # LM Studio, Ollama uses :11434
+LLM_MODEL=qwen/qwen3.5-9b                          # 7B+ models return valid JSON reliably
+# LLM_API_KEY=...                                  # only if your server checks one
 ```
 
-Works with Ollama, LM Studio, vLLM, llama.cpp server, LocalAI and OpenRouter.
-The dashboard stops asking for a Gemini key when this is set. Two things to
-know:
+**Docker networking**: Always use `host.docker.internal` from inside Docker.
+Windows uses this hostname; Linux/Mac use the actual host machine's hostname.
+Direct IP addresses don't work because Docker isolates container-to-host traffic.
 
-- **Context length.** A scoring call carries three transcript windows
-  (~2-3k tokens) and the detail call up to ten (~5k on a long podcast).
-  Ollama defaults to a 4096-token context and truncates silently, so run it
-  with `OLLAMA_CONTEXT_LENGTH=16384` (or set `num_ctx` in a Modelfile); raise
-  `LLM_SCORE_BATCH` above 3 only if your context allows it. 7-8B models
-  return valid JSON reliably, 3B ones do not.
-- **What still needs Gemini.** Anything that has to look at frames: the
-  automatic layout picker (`AUTO_LAYOUT`), the on-screen content detector
-  and silent videos (no speech to clip by). Without a Gemini key those fall
-  back to the plain face-tracking crop, and a silent video fails with a
-  message that says so. Add a key alongside `LLM_BASE_URL` and you get both.
+**Context length**. A scoring call carries three transcript windows (~2-3k tokens)
+and the detail call up to ten (~5k on a long podcast). Ollama defaults to a
+4096-token context and truncates silently, so run it with `OLLAMA_CONTEXT_LENGTH=16384`
+(or set `num_ctx` in a Modelfile); raise `LLM_SCORE_BATCH` above 3 only if your
+context allows it. 7-8B models return valid JSON reliably, 3B ones do not.
+
+**Response format**: Some LM Studio endpoints (especially qwen models) don't
+support the OpenAI `response_format` field. The backend automatically retries
+without it when a 400 error occurs, so just use any model that can output JSON.
+
+**What still needs Gemini**. Anything that has to look at frames: the automatic
+layout picker (`AUTO_LAYOUT`), the on-screen content detector and silent videos
+(no speech to clip by). Without a Gemini key those fall back to the plain
+face-tracking crop, and a silent video fails with a clear message. Add a key
+alongside `LLM_BASE_URL` and you get both.
+
+**Scoring window size for local LLMs**. The scoring windows are reduced from
+90 seconds to 70 seconds when using local LLMs with small context windows (like
+Qwen's 8K limit). This keeps each call under the token budget: ~230 tokens per
+window at 150 wpm + prompt overhead = well within 8K. On line 3088 of main.py,
+this is auto-detected via `llm_backend.active()`.
+
+**Troubleshooting local LLM routing**: If you see "Gemini returned an empty
+response body" errors with local routing enabled, check: (1) use `host.docker.internal`,
+(2) try a different model like llama3-chatqa-1.5-8b or qwen/qwen3.5-9b, (3) verify
+LLM_TIMEOUT is at least 600 seconds (Qwen can be slow), and (4) ensure LM Studio is
+running with JSON mode enabled in settings.
 
 ## Technical Pipeline
 
@@ -335,6 +351,34 @@ know:
 7. **Composite** — FFmpeg assembly with ASS subtitles and hook overlays
 8. **Gallery** — Upload to public S3 with metadata for SEO pages
 9. **Publish** — Upload-Post to TikTok, Instagram, YouTube
+
+---
+
+### 7. Local LLM Routing (Zero-cost clip selection)
+
+When you set `LLM_BASE_URL` and `LLM_MODEL`, OpenShorts routes the moment-picking
+calls to your local LLM server instead of Gemini. This is how to run it on Windows
+with LM Studio:
+
+```bash
+# docker-compose.yml environment variables
+- LLM_BASE_URL=http://host.docker.internal:1234/v1    # LM Studio endpoint
+- LLM_MODEL=qwen/qwen3.5-9b                          # any 7B+ model that outputs JSON
+- BILLING_ENABLED=false                              # disable free-plan watermark
+- GEMINI_API_KEY=                                    # empty = no Gemini calls
+```
+
+**How it works**: The clip pipeline has two stages: (1) transcription via faster-whisper
+(remains local), (2) moment picking which sends transcript text to an LLM. When `LLM_BASE_URL`
+is set, the backend uses that endpoint; when unset, it falls back to Gemini even with billing
+disabled. The whole video never leaves your machine—only transcripts are sent.
+
+**Best practices**: Use a 7-8B model like qwen/qwen3.5-9b or llama3-chatqa-1.5-8b for
+reliable JSON output. Avoid 3B models which may drop required fields. Always use
+`host.docker.internal` (not direct IP) from inside Docker containers.
+
+**When to disable**: If local routing keeps timing out, temporarily remove `LLM_BASE_URL`
+to let Gemini handle moment picking (will cost credits if billing is enabled).
 
 ---
 
