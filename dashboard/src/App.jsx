@@ -1022,7 +1022,13 @@ function App() {
   // A self-hosted server running the moment picker on a local LLM
   // (LLM_BASE_URL) does not need a Gemini key for the core pipeline.
   const geminiOk = !!apiKey || !!localLlm;
-  const keysMissing = !billingEnabled && (!geminiOk || !uploadPostKey);
+  // Self-hosted (no billing): keys are needed unless using local LLM
+  // When using local LLM: both Upload-Post and Gemini are optional for generating/downloading clips
+  const isSelfHosted = !billingEnabled;
+  const needsKeys = isSelfHosted && (!localLlm);  // Only need keys when NOT using local LLM
+  const hasGemini = !!apiKey;
+  const hasUploadPost = !!uploadPostKey;
+  const keysMissing = needsKeys && (!hasGemini || !hasUploadPost);
   const needsPlan = billingEnabled && !isManaged;   // hosted, signed-out or no active plan/trial
 
   // Fresh sign-up: Clip Generator tutorial (AuthContext set os_show_clip_tutorial
@@ -1254,8 +1260,11 @@ function App() {
       if (!isSignedIn) { stashPendingJob(data); setShowLogin(true); return; }
       if (!isManaged) { window.location.hash = '#/pricing'; return; }
     } else if (keysMissing) {
-      setShowKeyModal(true);
-      return;
+      // Self-hosted users with local LLM and no Upload-Post key can still generate/download clips
+      if (!localLlm || !uploadPostKey) {
+        setShowKeyModal(true);
+        return;
+      }
     }
     // Past every gate, so this request is really running: nothing left to resume.
     clearPendingJob();
@@ -1738,7 +1747,7 @@ function App() {
 
             {/* Hidden below sm: the standing banner underneath already says the
                 same thing, and two warnings in a 360px header is just noise. */}
-            {keysMissing && (
+            {!localLlm && keysMissing && (
               <button
                 onClick={() => (billingEnabled && !isSignedIn ? setShowLogin(true) : goToTab('settings'))}
                 className="badge-warn hover:brightness-125 transition-all hidden sm:inline-flex"
@@ -1762,7 +1771,7 @@ function App() {
         {billingEnabled && isSignedIn && <BillingNotice />}
 
         {/* Persistent Missing Keys Banner — visible on every screen */}
-        {keysMissing && activeTab !== 'settings' && (
+        {!localLlm && keysMissing && activeTab !== 'settings' && (
           <div className="mx-3 sm:mx-6 mt-3 px-3.5 sm:px-4 py-3 bg-paper2 border border-rule rounded-card flex flex-wrap items-center justify-between gap-2.5 sm:gap-4 shrink-0 animate-fade">
             <div className="flex items-start sm:items-center gap-2.5 sm:gap-3 text-sm text-ink2 min-w-0 flex-1">
               <KeyRound size={16} className="shrink-0 text-warn mt-0.5 sm:mt-0" />
@@ -1905,11 +1914,16 @@ function App() {
                     </div>
                     <h2 className="text-base font-medium text-ink lowercase">Social Integration</h2>
                   </div>
-                  <span className="badge-warn">Required</span>
+                  {localLlm ? (
+                    <span className="badge-ok">Optional</span>
+                  ) : (
+                    <span className="badge-warn">Recommended</span>
+                  )}
                 </div>
                 <p className="text-xs text-muted mb-6 leading-relaxed">
-                  Required to publish your clips to TikTok, Instagram Reels, and YouTube Shorts via <strong>Upload-Post</strong>.
-                  Includes a <strong>free tier</strong> (no credit card required).
+                  {localLlm
+                    ? 'Optional - only needed to publish your clips to TikTok, Instagram Reels, and YouTube Shorts via <strong>Upload-Post</strong>. You can generate and download clips without it. Includes a <strong>free tier</strong> (no credit card required).'
+                    : 'Recommended to publish your clips to TikTok, Instagram Reels, and YouTube Shorts via <strong>Upload-Post</strong>. Optional for generating/downloading clips locally. Includes a <strong>free tier</strong> (no credit card required).'}
                 </p>
                 <div className="space-y-4">
                   <label className="block text-sm text-muted">Upload-Post API Key</label>
@@ -2711,9 +2725,9 @@ function App() {
         onClose={() => setShowKeyModal(false)}
         eyebrow="SETUP"
         title={!geminiOk && !uploadPostKey
-          ? 'Required API Keys Missing'
+          ? localLlm ? 'Optional API Keys' : 'Required API Keys Missing'
           : !geminiOk
-            ? 'Gemini API Key Required'
+            ? localLlm ? 'Gemini Key Optional' : 'Gemini API Key Required'
             : 'Upload-Post API Key Required'}
         footer={
           <div className="flex gap-3">
@@ -2734,7 +2748,9 @@ function App() {
       >
         <div className="space-y-4">
           <p className="text-sm text-muted">
-            OpenShorts needs both a <strong className="text-ink2">Gemini</strong> API key and an <strong className="text-ink2">Upload-Post</strong> API key. Both have free tiers.
+            {!localLlm
+              ? 'OpenShorts needs both a <strong className="text-ink2">Gemini</strong> API key and an <strong className="text-ink2">Upload-Post</strong> API key. Both have free tiers.'
+              : 'You\'re using <strong className="text-ink2">local LLM routing</strong>. API keys are optional - you can generate and download clips without them. Configure below if you want social posting or other features.'}
           </p>
 
           {/* Gemini block */}
@@ -2743,7 +2759,7 @@ function App() {
               {apiKey ? <Check size={12} className="text-ok" /> : <AlertTriangle size={12} className="text-warn" />}
               Gemini API Key {apiKey && <span className="text-ok">— set</span>}
             </p>
-            {!apiKey && (
+            {!localLlm && !apiKey && (
               <>
                 <ol className="text-xs text-muted space-y-1 list-decimal list-inside">
                   <li>Go to <a href="https://aistudio.google.com/app/apikey" target="_blank" rel="noopener noreferrer" className="text-brass underline">aistudio.google.com/app/apikey</a></li>
@@ -2771,7 +2787,7 @@ function App() {
               {uploadPostKey ? <Check size={12} className="text-ok" /> : <AlertTriangle size={12} className="text-warn" />}
               Upload-Post API Key {uploadPostKey && <span className="text-ok">— set</span>}
             </p>
-            {!uploadPostKey && (
+            {!localLlm && !uploadPostKey && (
               <>
                 <p className="text-xs text-muted">
                   Required to publish your clips to TikTok, Instagram Reels, and YouTube Shorts. Free tier available, no credit card needed.
@@ -2794,7 +2810,25 @@ function App() {
                 />
               </>
             )}
+            {!localLlm && uploadPostKey && (
+              <p className="text-xs text-muted">
+                This key is used to publish clips to social media. You can skip it if you just want to generate and download clips locally.
+              </p>
+            )}
           </div>
+
+          {/* Local LLM info block */}
+          {localLlm && (
+            <div className="rounded-input p-3 space-y-2 border border-rule bg-paper3">
+              <p className="text-xs font-medium text-ink flex items-center gap-2">
+                <Sparkles size={12} className="text-ok" />
+                Local LLM Mode
+              </p>
+              <p className="text-xs text-muted">
+                When <strong className="text-ink">LLM_BASE_URL</strong> is set, OpenShorts uses a local LLM for clip selection. No external API calls are made during generation - your clips stay on your machine.
+              </p>
+            </div>
+          )}
         </div>
       </Modal>
 
