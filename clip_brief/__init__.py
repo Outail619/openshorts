@@ -2,20 +2,17 @@
 
 from .transport import (
     Brief,
-    BriefSchema,
     validate_brief,
-    brief_to_dict,
-    dict_to_brief,
+    brief_to_json,
+    json_to_brief,
 )
-from .storage import BriefStorage, MemoryBriefStorage, DBBriefStorage
+from .storage import BriefStorage, MemoryBriefStorage
 
 __all__ = [
     "Brief",
-    "BriefSchema",
     "validate_brief",
-    "brief_to_dict",
-    "dict_to_brief",
+    "brief_to_json",
+    "json_to_brief",
     "BriefStorage",
     "MemoryBriefStorage",
-    "DBBriefStorage",
 ]
