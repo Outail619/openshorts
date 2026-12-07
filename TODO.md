@@ -54,7 +54,41 @@ Implement clip brief feature to accept user instructions before clipping (e.g., 
 
 ---
 
-## Tier C: Branding-Safe Reframe ⏳ FUTURE
+## Tier C: Frontend Compliance Flagging ✅ COMPLETED (just now)
+
+### Tasks
+- [x] **Compliance Status Display**
+  - Added compliance flags to ResultCard component
+  - Shows green checkmark + score when compliant, warning icon with violations list when non-compliant
+  - Displays compliance score (0-100%) and violation reasons
+  - Only shown when `clip.compliance` data is present in API response
+  - Integrated into both local LLM and cloud modes
+  
+### How It Works
+1. Backend runs compliance checks via `ComplianceChecker.check_clip()` after LLM response parsing
+2. Non-compliant clips are flagged (not dropped) with:
+   ```json
+   clip['compliance'] = {
+       'passed': false,        // true if all rules passed
+       'score': 78.5,          // 0-100 compliance score
+       'violations': [         // list of rule violations (limited to 10)
+           "blocked word detected",
+           "hashtag count exceeds maximum"
+       ]
+   }
+   ```
+3. Frontend displays compliance info in ResultCard:
+   - Green badge with shield check icon when compliant
+   - Yellow/orange badge with shield alert icon when non-compliant
+   - Shows score percentage and violation list (line-clamped to 2 lines)
+
+### UI Example
+- **Compliant clip**: `✓ Compliance Status | Score: 100%` (green, quiet)
+- **Non-compliant clip**: `⚠ Compliance Status | Score: 78%` with violations listed (yellow/orange)
+
+---
+
+## Tier D: Branding-Safe Reframe ⏳ FUTURE
 
 ### Tasks
 - [ ] **Branding Box Capture**
@@ -153,43 +187,36 @@ python main.py -u "https://youtube.com/watch?v=..." --output "output_dir" \
 
 ---
 
-## Tier D: Frontend Compliance Flagging ✅ COMPLETED (just now)
-
-### Tasks
-- [x] **Compliance Status Display**
-  - Added compliance flags to ResultCard component
-  - Shows green checkmark + score when compliant, warning icon with violations list when non-compliant
-  - Displays compliance score (0-100%) and violation reasons
-  - Only shown when `clip.compliance` data is present in API response
-  - Integrated into both local LLM and cloud modes
-  
-### How It Works
-1. Backend runs compliance checks via `ComplianceChecker.check_clip()` after LLM response parsing
-2. Non-compliant clips are flagged (not dropped) with:
-   ```json
-   clip['compliance'] = {
-       'passed': false,        // true if all rules passed
-       'score': 78.5,          // 0-100 compliance score
-       'violations': [         // list of rule violations (limited to 10)
-           "blocked word detected",
-           "hashtag count exceeds maximum"
-       ]
-   }
-   ```
-3. Frontend displays compliance info in ResultCard:
-   - Green badge with shield check icon when compliant
-   - Yellow/orange badge with shield alert icon when non-compliant
-   - Shows score percentage and violation list (line-clamped to 2 lines)
-
-### UI Example
-- **Compliant clip**: `✓ Compliance Status | Score: 100%` (green, quiet)
-- **Non-compliant clip**: `⚠ Compliance Status | Score: 78%` with violations listed (yellow/orange)
-
----
-
 ## Notes
 - Authorship verification ("not someone else's edit") is unverifiable — only URL check and attestation possible.
 - Tier C branding-safe reframe may require GPU render-equivalence tests per CLAUDE.md.
 - Local LLM routing works: clips generating without API keys when `LLM_BASE_URL` is set.
 - Brief instructions are passed as first few hundred characters to avoid token bloat.
 - Compliance checks run AFTER LLM response parsing, allowing flexible brief rules.
+
+---
+
+## Frontend Deployment Notes
+
+### Rebuilding the Dashboard
+
+To deploy the compliance flag UI changes:
+
+```bash
+# Build the frontend (in openshorts/dashboard/)
+npm run build
+
+# For local testing with Vite dev server
+npm run dev
+```
+
+### Docker Deployment (if using containers)
+
+Since this repo doesn't include a Dockerfile, you'll need to either:
+
+1. Use `npm run build` in the dashboard directory and serve via Vite proxy
+2. Create a custom Dockerfile that copies the built dist/ folder
+
+The backend changes are already deployed via GitHub Actions CI when pushed to main branch.
+
+---
