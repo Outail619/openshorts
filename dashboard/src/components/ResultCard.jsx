@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { Download, Share2, AlertCircle, Loader2, Copy, Check, Wand2, Type, Calendar, Languages, FileText, Link2, Scissors, Crosshair, TrendingUp, Sparkles } from 'lucide-react';
+import { Download, Share2, AlertCircle, Loader2, Copy, Check, Wand2, Type, Calendar, Languages, FileText, Link2, Scissors, Crosshair, TrendingUp, Sparkles, ShieldAlert, ShieldCheck } from 'lucide-react';
 import { getApiUrl } from '../config';
 import { apiFetch, QuotaError, openQuotaWall } from '../lib/api';
 import { platformOptions as buildPlatformOptions, defaultPlatformFlags, flagsFromList } from '../lib/socialPlatforms';
@@ -1029,6 +1029,32 @@ export default function ResultCard({ clip, index, jobId, durable, uploadPostKey,
                     <div className="mb-3 px-3 py-2 rounded-input text-xs text-danger bg-[color-mix(in_oklab,var(--color-danger)_10%,transparent)] flex items-center gap-2">
                         <AlertCircle size={14} className="shrink-0" />
                         {editError}
+                    </div>
+                )}
+
+                {/* Compliance flags - show if compliance data is present */}
+                {clip?.compliance && (
+                    <div className={`mb-3 px-3 py-2 rounded-input border ${clip.compliance.passed ? 'border-ok bg-ok/5 text-ok/80' : 'border-warning bg-warning/10 text-warning'} flex items-start gap-2`}>
+                        {clip.compliance.passed ? (
+                            <ShieldCheck size={16} className="shrink-0 mt-0.5" />
+                        ) : (
+                            <ShieldAlert size={16} className="shrink-0 mt-0.5" />
+                        )}
+                        <div className="flex-1 min-w-0">
+                            <div className="flex items-center gap-2 mb-1">
+                                <span className={`text-[11px] font-semibold uppercase tracking-wide ${clip.compliance.passed ? '' : ''}`}>
+                                    Compliance Status
+                                </span>
+                                <span className={`text-[10px] px-1.5 py-0.5 rounded-full uppercase ${clip.compliance.passed ? 'bg-ok/20 text-ok' : 'bg-warning/20 text-warning'}`}>
+                                    Score: {Math.round(clip.compliance.score || 0)}%
+                                </span>
+                            </div>
+                            {!clip.compliance.passed && clip.compliance.violations?.length > 0 && (
+                                <div className="text-[10px] text-ink2/80 line-clamp-2 break-words">
+                                    {clip.compliance.violations.join(' · ')}
+                                </div>
+                            )}
+                        </div>
                     </div>
                 )}
 

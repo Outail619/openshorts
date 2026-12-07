@@ -55,6 +55,8 @@ from ffmpeg_utils import (video_encode_args, audio_encode_args, cut_clip, QUALIT
 from dotenv import load_dotenv
 import json
 from jsonfile import write_json_atomic
+from clip_brief.cli import get_clip_from_env, validate_clip_brief
+from clip_brief.compliance import ComplianceChecker
 
 import warnings
 warnings.filterwarnings("ignore", category=UserWarning, module='google.protobuf')
@@ -3041,7 +3043,7 @@ def score_batch_size():
     return 3 if llm_backend.active() else 8
 
 
-def get_viral_clips(transcript_result, video_duration, viewer_clips=None):
+def get_viral_clips(transcript_result, video_duration, viewer_clips=None, clip_brief=None):
     """Two-pass clip selection: score transcript windows, then detail the best.
 
     Windowing gives even coverage on long videos (a single call over the whole
@@ -3052,6 +3054,9 @@ def get_viral_clips(transcript_result, video_duration, viewer_clips=None):
     ``viewer_clips`` (``twitch_signals.viewer_clips_for_job``): stretches the
     stream's own viewers clipped. They are shown to both passes on the windows
     that hold them, and the hottest windows are guaranteed a shortlist slot.
+
+    ``clip_brief``: Optional clip brief dict with user instructions for guiding
+    clip selection (instructions, requirements, contest presets, brand rules).
     """
     language = str(transcript_result.get('language') or 'unknown')
     if llm_backend.active():
@@ -3106,6 +3111,26 @@ def get_viral_clips(transcript_result, video_duration, viewer_clips=None):
         # shortlist at 3 * n_batches, under the target for any source shorter
         # than ~30 min. See clip_selection.score_batches.
         target = shortlist_target(video_duration)
+        
+        # Extract and validate clip brief from arguments or environment
+        brief_data = None
+        if clip_brief:
+            try:
+                brief_data = json.loads(clip_brief)
+                brief_data = validate_clip_brief(brief_data)
+                if brief_data:
+                    print(f"   📋 Using clip brief with instructions:\n      {brief_data['instructions'][:100]}...")
+            except (json.JSONDecodeError, ValueError) as e:
+                print(f"   ⚠️  Invalid clip brief JSON: {e}")
+        elif os.environ.get("CLIP_BRIEF_INSTRUCTIONS"):
+            try:
+                brief_dict = get_clip_from_env()
+                if brief_dict and validate_clip_brief(brief_dict):
+                    brief_data = brief_dict
+                    print(f"   📋 Using clip brief from environment variables.")
+            except Exception as e:
+                print(f"   ⚠️  Failed to process env clip brief: {e}")
+        
         heat = twitch_signals.window_heat(windows, viewer_clips) if viewer_clips else {}
         if heat:
             print(f"   👀 Viewer clips fall in {len(heat)} window(s).")
@@ -3123,9 +3148,13 @@ def get_viral_clips(transcript_result, video_duration, viewer_clips=None):
             return out
 
         def _score_prompt(ws):
+            brief_instr = ""
+            if brief_data:
+                brief_instr = brief_data.get("instructions", "")[:500]  # limit to avoid token bloat
             return gemini_worker.SCORE_PROMPT_TEMPLATE.format(
                 video_duration=video_duration, language=language,
-                windows_json=json.dumps(_payload(ws), ensure_ascii=False))
+                windows_json=json.dumps(_payload(ws), ensure_ascii=False),
+                brief_instructions=brief_instr)
 
         for batch in score_batches(windows, SCORE_BATCH):
             scored.extend(_run_stage_split(
@@ -3162,11 +3191,15 @@ def get_viral_clips(transcript_result, video_duration, viewer_clips=None):
             # A split batch keeps the full clip-count band: a short list can
             # still hold the best clips, and the model returns fewer anyway.
             def build(ws):
+                brief_instr = ""
+                if brief_data:
+                    brief_instr = brief_data.get("instructions", "")[:500]  # limit to avoid token bloat
                 return gemini_worker.DETAIL_PROMPT_TEMPLATE.format(
                     video_duration=video_duration, language=language,
                     min_clips=lo, max_clips=hi,
                     min_secs=min_secs, max_secs=max_secs,
-                    windows_json=json.dumps(_payload(ws), ensure_ascii=False))
+                    windows_json=json.dumps(_payload(ws), ensure_ascii=False),
+                    brief_instructions=brief_instr)
             return build
 
         shorts = []
@@ -3221,6 +3254,33 @@ def get_viral_clips(transcript_result, video_duration, viewer_clips=None):
             print(f"   Dropped {len(shorts) - len(deduped)} clip(s) overlapping a "
                   f"better-scored one.")
             shorts = deduped
+
+        # Tier B: Compliance Gate - run compliance checks if brief is configured
+        original_count = len(shorts)
+        if brief_data and 'compliance' in brief_data and brief_data['compliance'].get('enabled'):
+            checker = ComplianceChecker(config=brief_data.get('compliance', {}))
+            flagged_clips = []  # Track non-compliant clips for UI flagging (never drop, just flag)
+            for clip in shorts:
+                result = checker.check_clip(clip)
+                if not result.is_compliant and result.violations:
+                    # Add compliance status to clip (keep it, just flag it)
+                    clip['compliance'] = {
+                        'passed': False,
+                        'score': result.score,
+                        'violations': result.violations[:10],  # Limit to 10 violations for API size
+                    }
+                    flagged_clips.append({
+                        'clip_index': shorts.index(clip),
+                        'start': clip['start'],
+                        'end': clip['end'],
+                        'reasons': result.violations,
+                    })
+                    print(f"   ⚠️ Compliance flagged clip at {clip['start']:.1f}s: "
+                          f"{len(result.violations)} issues")
+                    for v in result.violations[:3]:  # Show first few violations
+                        print(f"      - {v}")
+            if flagged_clips:
+                print(f"   ♻️ Compliance check flagged {len(flagged_clips)} clip(s) with warnings (kept all clips)")
 
         # Aggregate cost across both passes.
         cost_analysis = None
@@ -3517,6 +3577,8 @@ if __name__ == '__main__':
     parser.add_argument('--fetch-windows', action='store_true',
                         help="Fetch the full-quality windows a remote worker asked for "
                              "(light_source.py) into the job directory --output, and exit.")
+    parser.add_argument('--clip-brief', type=str,
+                        help="Clip brief JSON string to guide clip selection (instructions, requirements, etc.).")
 
     args = parser.parse_args()
     if args.fetch_windows:

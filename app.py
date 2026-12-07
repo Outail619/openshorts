@@ -4687,6 +4687,17 @@ app.include_router(_mcp_server.router)
 import free_tools as _free_tools
 app.include_router(_free_tools.router)
 
+# Clip brief routes: user instructions for clip selection and generation.
+# Works in both modes - self-host keeps BYOK, cloud mode integrated.
+from clip_brief import routes as _clip_brief_routes
+_clip_brief_storage = MemoryBriefStorage()  # type: ignore
+async def init_clip_brief_storage():
+    """Initialize clip brief storage on app startup."""
+    from clip_brief.storage import MemoryBriefStorage
+    global _clip_brief_storage
+    _clip_brief_storage = MemoryBriefStorage()
+app.include_router(_clip_brief_routes.router)
+
 # Enable CORS for frontend. Cloud mode locks this down to the configured origins;
 # self-host keeps the permissive wildcard it has always used.
 app.add_middleware(

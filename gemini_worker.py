@@ -255,6 +255,8 @@ SCORE_PROMPT_TEMPLATE = """
 You are a senior short-form video strategist.
 RANK these candidate windows by how well each would work as a standalone short.
 
+USER CLIP BRIEF INSTRUCTIONS: {brief_instructions}
+
 Rules:
 - Return only valid JSON.
 - Score EVERY window in this batch: exactly one entry per input window, with
@@ -296,6 +298,8 @@ Return only:
 DETAIL_PROMPT_TEMPLATE = """
 You are a senior short-form video editor and viral copywriter.
 Choose the BEST short clips from these shortlisted candidate windows.
+
+USER CLIP BRIEF INSTRUCTIONS: {brief_instructions}
 
 CLIP RULES:
 - Return only valid JSON.
